@@ -191,7 +191,7 @@ pv_min, pv_max = p_sat_min * phi_min, p_sat_max * phi_max
 
 
 def denorm_T(T_star):
-    return T_star * delta_T + T_ref
+    return T_star * delta_T + T_min
 
 
 def denorm_phi(phi_star):
@@ -394,7 +394,7 @@ def evaluate_l2_models(model_heat, model_mass, t_days=[7, 30, 365]):
         X_input = np.hstack((x_star, np.full_like(x_star, t_star)))
 
         pred_heat = model_heat.predict(X_input)
-        T_phys = (pred_heat[:, 0:1] * delta_T + T_ref - 273.15).ravel()
+        T_phys = (pred_heat[:, 0:1] * delta_T + T_min - 273.15).ravel()
 
         pred_mass = model_mass.predict(X_input)
         phi_phys = pred_mass[:, 0:1]
@@ -509,7 +509,7 @@ def export_pinn_1001pts_excel(
         # 1. Température sur [0, 6m]
         X_in_T = np.hstack((x_star_T, np.full_like(x_star_T, t_star)))
         pred_heat = model_heat.predict(X_in_T)
-        T_phys = (pred_heat[:, 0:1] * delta_T + T_ref - 273.15).ravel()
+        T_phys = (pred_heat[:, 0:1] * delta_T + T_min - 273.15).ravel()
 
         # 2. Humidité -> Teneur en eau w sur [0, 0.1m]
         X_in_w = np.hstack((x_star_w, np.full_like(x_star_w, t_star)))
