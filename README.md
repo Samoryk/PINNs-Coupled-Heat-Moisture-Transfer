@@ -1,42 +1,42 @@
 # PINNs for Coupled Heat and Moisture Transfer
 
-Ce dépôt regroupe l'implémentation et le benchmark de **Physics-Informed Neural Networks (PINNs)** appliqués aux transferts couplés de chaleur et d'humidité dans les matériaux du bâtiment (référentiels **HAMSTAD** et **EN 15026**).
+This repository contains the implementation and benchmark of **Physics-Informed Neural Networks (PINNs)** applied to coupled heat and moisture transfer in building materials (**HAMSTAD** and **EN 15026** benchmarks).
 
-## Cas d'étude inclus
+## Included Case Studies
 
-| Cas | Problème physique | Statut | Dossier |
+| Case | Physical Problem | Status | Folder |
 | :--- | :--- | :---: | :--- |
-| **Cas 1** | **Diffusion d'humidité 1D isotherme (HAMSTAD Benchmark 2)** | Disponible | [`HAMSTAD-Benchmark-2/`](./HAMSTAD-Benchmark-2) |
-| **Cas 2** | **Transfert couplé chaleur-humidité en paroi semi-infinie (EN 15026)** | Disponible | [`Semi-Infinite-Wall-Benchmark/`](./Semi-Infinite-Wall-Benchmark) |
-| **Cas 3** | **Transfert couplé chaleur-humidité en mur bicouche (Curriculum 1 an)** | Disponible | [`Bilayer-Wall-Benchmark/`](./Bilayer-Wall-Benchmark) |
+| **Case 1** | **1D Isothermal Moisture Diffusion (HAMSTAD Benchmark 2)** | Available | [`HAMSTAD-Benchmark-2/`](./HAMSTAD-Benchmark-2) |
+| **Case 2** | **Coupled Heat and Moisture Transfer in a Semi-Infinite Wall (EN 15026)** | Available | [`Semi-Infinite-Wall-Benchmark/`](./Semi-Infinite-Wall-Benchmark) |
+| **Case 3** | **Coupled Heat and Moisture Transfer in a Bilayer Wall (1-Year Curriculum)** | Available | [`Bilayer-Wall-Benchmark/`](./Bilayer-Wall-Benchmark) |
 
 ---
 
-## Installation commune
+## Common Installation
 
 ```bash
 python -m venv venv
-source venv/bin/activate  # Sous Windows : venv\Scripts\activate
+source venv/bin/activate  # On Windows: venv\Scripts\activate
 pip install -r Bilayer-Wall-Benchmark/requirements.txt
 ```
 
 ---
 
-## Démarrage rapide
+## Quick Start
 
-### Lancer le HAMSTAD Benchmark 2 (Diffusion d'humidité 1D)
+### Run HAMSTAD Benchmark 2 (1D Moisture Diffusion)
 ```bash
 cd HAMSTAD-Benchmark-2
 python benchmark_master.py --save --plot
 ```
 
-### Lancer le Semi-Infinite Wall Benchmark (Couplage Thermo-Hydrique EN 15026)
+### Run Semi-Infinite Wall Benchmark (EN 15026 Hygrothermal Coupling)
 ```bash
 cd Semi-Infinite-Wall-Benchmark
 python benchmark_master.py --save --plot
 ```
 
-### Lancer le Bilayer Wall Benchmark (Couplage Thermo-Hydrique Mur Bicouche)
+### Run Bilayer Wall Benchmark (Bilayer Wall Hygrothermal Coupling)
 ```bash
 cd Bilayer-Wall-Benchmark
 python benchmark_master.py --save --plot
