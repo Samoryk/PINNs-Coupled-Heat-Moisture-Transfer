@@ -1,96 +1,96 @@
-# Benchmark de Fonctions d'Activation pour PINNs — Diffusion d'Humidité 1D (Cas 2)
+# Activation Function Benchmark for PINNs — 1D Moisture Diffusion (Case 2)
 
-Ce dépôt implémente un benchmark complet et reproductible de **Physics-Informed Neural Networks (PINNs)** appliqués à la résolution de l'équation de diffusion d'humidité 1D transitoire à travers une paroi. 
+This repository implements a complete and reproducible benchmark of **Physics-Informed Neural Networks (PINNs)** applied to solving the transient 1D moisture diffusion equation across a wall.
 
-Le framework compare plusieurs fonctions d'activation standards et adaptatives (**ReLoBRaLo**, **LAAF**), tout en validant les prédictions face à une **solution analytique exacte** (série de Fourier) et un **solveur par Éléments Finis (FEM P1)**.
+The framework compares several standard and adaptive activation functions (**ReLoBRaLo**, **LAAF**), while validating predictions against an **exact analytical solution** (Fourier series) and a **Finite Element Method solver (FEM P1)**.
 
 ---
 
-## Modèle Physique & Formulation Mathématique
+## Physical Model & Mathematical Formulation
 
-Le transfert d'humidité unidimensionnel dans un mur d'épaisseur $L = 0.2\text{ m}$ sur une durée de $t_{\max} = 1000\text{ h}$ est régi par la seconde loi de Fick :
+One-dimensional moisture transfer across a wall of thickness $L = 0.2\text{ m}$ over a duration of $t_{\max} = 1000\text{ h}$ is governed by Fick's second law:
 
 $$\frac{\partial w}{\partial t} = D_m \frac{\partial^2 w}{\partial x^2}, \quad x \in [0, L], \quad t \in [0, t_{\max}]$$
 
-### Paramètres & Conditions aux Limites
-* **Diffusivité massique ($D_m$)** : $6 \times 10^{-10}\text{ m}^2/\text{s}$
-* **Condition initiale ($t = 0$)** : $w(x, 0) = w_0 = 84.769\text{ kg/m}^3$
-* **Condition limite gauche ($x = 0$)** : $w(0, t) = w_e = 19.536\text{ kg/m}^3$
-* **Condition limite droite ($x = L$)** : $w(L, t) = w_i = 30.506\text{ kg/m}^3$
+### Parameters & Boundary Conditions
+- **Mass diffusivity ($D_m$):** $6 \times 10^{-10}\text{ m}^2/\text{s}$
+- **Initial condition ($t = 0$):** $w(x, 0) = w_0 = 84.769\text{ kg/m}^3$
+- **Left boundary condition ($x = 0$):** $w(0, t) = w_e = 19.536\text{ kg/m}^3$
+- **Right boundary condition ($x = L$):** $w(L, t) = w_i = 30.506\text{ kg/m}^3$
 
-Les variables d'entrée $(x, t)$ et de sortie $w$ sont adimensionnées sur $[0, 1]$ avant l'entraînement du réseau.
+Input variables $(x, t)$ and output $w$ are nondimensionalized onto $[0, 1]$ prior to training the network.
 
 ---
 
-## Architecture & Méthodologie
+## Architecture & Methodology
 
-* **Réseau de neurones (FNN)** : 4 couches cachées de 64 neurones chacune (`[2, 64, 64, 64, 64, 1]`), initialisation *Glorot uniform*.
-* **Fonctions d'activation testées** :
-  * `tanh`
-  * `swish`
-  * `gelu`
-  * `sin`
-  * `LAAF-10 tanh` *(Locally Adaptive Activation Functions)*
-  * `LAAF-10 swish`
-* **Équilibrage dynamique des pertes** : Implémentation du callback **ReLoBRaLo** (*Relative Loss Balancing with Random Lookback*) ajustant dynamiquement les poids entre la perte EDP, la condition initiale et les conditions aux limites.
-* **Stratégie d'optimisation hybride** :
-  1. **Phase 1 (Adam)** : 10 cycles de 1000 itérations ($lr = 10^{-3}$).
-  2. **Filtre médian** : Élimination automatique des activations dont l'erreur $L^2$ relative dépasse $1.25 \times \text{médiane(Top-3)}$ à l'issue d'Adam.
-  3. **Phase 2 (L-BFGS)** : Raffinement quasi-Newton avec les poids ReLoBRaLo figés.
-* **Gestion mémoire & Reprise automatique** : Chaque activation est exécutée dans un sous-processus isolé (`run_one_combo.py`), garantissant la libération totale de la RAM/VRAM (CPU, CUDA ou Apple MPS) et permettant de reprendre un benchmark interrompu (`Ctrl+C`).
+- **Neural network (FNN):** 4 hidden layers of 64 neurons each (`[2, 64, 64, 64, 64, 1]`), *Glorot uniform* initialization.
+- **Tested activation functions:**
+  - `tanh`
+  - `swish`
+  - `gelu`
+  - `sin`
+  - `LAAF-10 tanh` *(Locally Adaptive Activation Functions)*
+  - `LAAF-10 swish`
+- **Dynamic loss balancing:** Implementation of the **ReLoBRaLo** callback (*Relative Loss Balancing with Random Lookback*), dynamically adjusting weights across the PDE loss, initial condition, and boundary conditions.
+- **Hybrid optimization strategy:**
+  1. **Phase 1 (Adam):** 10 cycles of 1000 iterations ($lr = 10^{-3}$).
+  2. **Median filter:** Automatic elimination of activations whose relative $L^2$ error exceeds $1.25 \times \text{median(Top-3)}$ after Adam.
+  3. **Phase 2 (L-BFGS):** Quasi-Newton refinement with frozen ReLoBRaLo weights.
+- **Memory management & automatic resume:** Each activation runs in an isolated subprocess (`run_one_combo.py`), ensuring full RAM/VRAM release (CPU, CUDA, or Apple MPS) and enabling recovery after an interrupted benchmark (`Ctrl+C`).
 
 ---
 
 ## Installation
 
-1. **Cloner le dépôt** :
+1. **Clone the repository:**
    ```bash
-   git clone https://github.com/<ton-utilisateur>/pinn-1d-moisture-diffusion.git
+   git clone [https://github.com/](https://github.com/)<your-username>/pinn-1d-moisture-diffusion.git
    cd pinn-1d-moisture-diffusion
    ```
 
-2. **Créer un environnement virtuel et installer les dépendances** :
+2. **Create a virtual environment and install dependencies:**
    ```bash
    python -m venv venv
-   source venv/bin/activate  # Sous Windows : venv\Scripts\activate
+   source venv/bin/activate  # On Windows: venv\Scripts\activate
    pip install -r requirements.txt
    ```
 
 ---
 
-## Utilisation
+## Usage
 
-### 1. Lancer le benchmark complet (avec sauvegarde Excel et génération des graphiques PDF)
+### 1. Run the full benchmark (with Excel export and PDF plot generation)
 ```bash
 python benchmark_master.py --save --plot
 ```
 
-### 2. Options disponibles en ligne de commande
+### 2. Available command-line options
 
-| Commande | Description |
+| Command | Description |
 | :--- | :--- |
-| `python benchmark_master.py` | Exécute le benchmark complet (10 cycles × 1000 itérations Adam + L-BFGS) sans export Excel/PDF. |
-| `python benchmark_master.py --iters 200` | Test rapide avec 200 itérations Adam par cycle. |
-| `python benchmark_master.py --no_filter` | Désactive le filtre médian (toutes les activations vont jusqu'à L-BFGS). |
-| `python benchmark_master.py --save --plot` | Sauvegarde les données dans `results_data/*.xlsx` et génère les figures dans `plots/*.pdf`. |
-| `python benchmark_master.py --plot_saved` | Régénère uniquement les graphiques PDF à partir des fichiers Excel existants (sans réentraîner). |
-| `python benchmark_master.py --fresh` | Efface l'état précédent (`top3_state.json`, résultats) et repart de zéro. |
+| `python benchmark_master.py` | Runs the full benchmark (10 cycles × 1000 Adam iterations + L-BFGS) without Excel/PDF export. |
+| `python benchmark_master.py --iters 200` | Quick test with 200 Adam iterations per cycle. |
+| `python benchmark_master.py --no_filter` | Disables the median filter (all activations proceed to L-BFGS). |
+| `python benchmark_master.py --save --plot` | Saves data to `results_data/*.xlsx` and generates figures in `plots/*.pdf`. |
+| `python benchmark_master.py --plot_saved` | Regenerates only the PDF plots from existing Excel files (without retraining). |
+| `python benchmark_master.py --fresh` | Clears previous state (`top3_state.json`, results) and starts from scratch. |
 
-### 3. Tester une seule fonction d'activation manuellement
+### 3. Test a single activation function manually
 ```bash
 python run_one_combo.py --act gelu --no_filter --save --plot
 ```
 
 ---
 
-## Structure des Fichiers & Résultats Générés
+## File Structure & Generated Results
 
-* `benchmark_master.py` : Orchestrateur principal (gestion des sous-processus, reprise sur interruption, classement final).
-* `run_one_combo.py` : Entraînement d'un modèle PINN pour une activation donnée, validation et export.
-* `pinn_common.py` : Définition de l'EDP, callback ReLoBRaLo, solution analytique, solveur FEM P1, métriques $L^2$ et fonctions de tracé Matplotlib.
+- `benchmark_master.py`: Main orchestrator (subprocess management, resume on interruption, final ranking).
+- `run_one_combo.py`: PINN model training for a given activation, validation, and export.
+- `pinn_common.py`: PDE definition, ReLoBRaLo callback, analytical solution, FEM P1 solver, $L^2$ metrics, and Matplotlib plotting functions.
 
-### Sorties générées
-* `benchmark_summary.csv` & `benchmark_results_all.json` : Tableau comparatif global (erreurs $L^2$ vs Analytique et FEM, temps de calcul, statut).
-* `results_data/Resultats_PINN_<act>_N1001.xlsx` : Profils spatiaux $w(x)$ à $t \in \{100, 300, 700, 1000\}\text{ h}$ (Analytique, FEM, PINN, erreur spatiale).
-* `results_data/historique_losses_<act>.xlsx` : Historique complet des pertes (PDE, IC, BC gauche/droite, Total) au fil des itérations.
-* `plots/` : 3 figures vectorielles haute résolution (`.pdf`) par activation (comparaison des profils, erreur spatiale $L^2$, convergence des pertes).
+### Generated outputs
+- `benchmark_summary.csv` & `benchmark_results_all.json`: Overall comparison table ($L^2$ errors vs. Analytical and FEM, runtime, status).
+- `results_data/Resultats_PINN_<act>_N1001.xlsx`: Spatial profiles $w(x)$ at $t \in \{100, 300, 700, 1000\}\text{ h}$ (Analytical, FEM, PINN, spatial error).
+- `results_data/historique_losses_<act>.xlsx`: Full loss history (PDE, IC, left/right BC, Total) across iterations.
+- `plots/`: 3 high-resolution vector figures (`.pdf`) per activation (profile comparison, $L^2$ spatial error, loss convergence).
