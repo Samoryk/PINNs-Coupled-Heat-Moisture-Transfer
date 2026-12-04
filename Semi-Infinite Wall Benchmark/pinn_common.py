@@ -328,19 +328,30 @@ def finite_or_inf(v: float) -> float:
 # ==============================================================================
 def compute_l2_relative_error(pred_coords, pred_values, ref_coords, ref_values):
     """
-    Calcule la L2 relative error (en %) après interpolation linéaire via griddata
-    sur les coordonnées (x, t) de référence.
+    Calcule la L2 relative error (en %) après interpolation sur (x, t) (2D)
+    ou sur x seul (1D si t est constant sur une coupe temporelle).
     """
-    pred_interp = griddata(
-        pred_coords,
-        pred_values,
-        ref_coords,
-        method="linear"
-    )
+    pred_x, pred_t = pred_coords
+    ref_x, ref_t = ref_coords
 
-    if np.any(np.isnan(pred_interp)):
-        pred_nearest = griddata(pred_coords, pred_values, ref_coords, method="nearest")
-        pred_interp = np.where(np.isnan(pred_interp), pred_nearest, pred_interp)
+    pred_x = np.asarray(pred_x, dtype=float)
+    pred_t = np.asarray(pred_t, dtype=float)
+    pred_values = np.asarray(pred_values, dtype=float)
+    ref_x = np.asarray(ref_x, dtype=float)
+    ref_t = np.asarray(ref_t, dtype=float)
+    ref_values = np.asarray(ref_values, dtype=float)
+
+    # Cas 1D : temps constant sur une même coupe (évite QhullError sur points colinéaires)
+    if np.ptp(pred_t) == 0.0 and np.ptp(ref_t) == 0.0:
+        order = np.argsort(pred_x)
+        pred_interp = np.interp(ref_x, pred_x[order], pred_values[order])
+    else:
+        pts_pred = np.column_stack((pred_x, pred_t))
+        pts_ref = np.column_stack((ref_x, ref_t))
+        pred_interp = griddata(pts_pred, pred_values, pts_ref, method="linear")
+        if np.any(np.isnan(pred_interp)):
+            pred_nearest = griddata(pts_pred, pred_values, pts_ref, method="nearest")
+            pred_interp = np.where(np.isnan(pred_interp), pred_nearest, pred_interp)
 
     mask = ~np.isnan(pred_interp)
     if not np.any(mask):
@@ -350,7 +361,6 @@ def compute_l2_relative_error(pred_coords, pred_values, ref_coords, ref_values):
     denom = np.sqrt(np.sum(ref_values[mask] ** 2))
     l2 = num / denom if denom > 0 else float("inf")
     return finite_or_inf(l2 * 100.0)
-
 
 def evaluate_l2_models(model_heat, model_mass, t_days=[7, 30, 365]):
     """
@@ -1106,3 +1116,129 @@ def free_memory() -> None:
         torch.mps.empty_cache()
     elif DEVICE.type == "cuda":
         torch.cuda.empty_cache()
+
+def evaluate_l2_by_day(model_heat, model_mass, t_days=[7, 30, 365]):
+    """
+    Évalue les erreurs L2 relatives (en %) pour T et w globalement et par jour (7d, 30d, 365d).
+    """
+    coords_h = [0.0, 0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.08, 0.1]
+    coords_t = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0]
+
+    val_data = {
+        7: {
+            "t_max": [30.0, 26.64, 23.84, 21.91, 20.82, 20.30, 20.09, 20.01, 20.00],
+            "w_ref": [129.0160, 52.4, 43.4, 42.9, 42.9, 42.9, 42.9, 42.9, 42.9],
+        },
+        30: {
+            "t_max": [30.0, 28.35, 26.75, 25.29, 24.01, 22.93, 22.07, 20.92, 20.35],
+            "w_ref": [129.0160, 83.1, 53.3, 45.7, 43.6, 43.0, 42.9, 42.9, 42.9],
+        },
+        365: {
+            "t_max": [30.0, 29.54, 29.06, 28.58, 28.11, 27.64, 27.19, 26.30, 25.47],
+            "w_ref": [129.0160, 119.7, 106.6, 90.8, 75.7, 64.9, 57.8, 50.0, 46.3],
+        },
+    }
+
+    L_plot = 20.0
+    SECONDS_PER_DAY = 86400
+
+    x_phys = np.linspace(0, L_plot, 10000).reshape(-1, 1)
+    x_star = x_phys / L
+    default_dtype = torch.get_default_dtype()
+
+    pred_x_all, pred_t_all, pred_T_all, pred_w_all = [], [], [], []
+    ref_x_T_all, ref_t_T_all, ref_val_T_all = [], [], []
+    ref_x_w_all, ref_t_w_all, ref_val_w_all = [], [], []
+    per_day = {}
+
+    for day in t_days:
+        t_seconds = day * SECONDS_PER_DAY
+        t_star = t_seconds / t_max
+        X_input = np.hstack((x_star, np.full_like(x_star, t_star)))
+
+        pred_heat = model_heat.predict(X_input)
+        T_phys = (pred_heat[:, 0:1] * delta_T + T_min - 273.15).ravel()
+
+        pred_mass = model_mass.predict(X_input)
+        phi_phys = pred_mass[:, 0:1]
+        with torch.no_grad():
+            w_phys = get_w_torch(torch.tensor(phi_phys, dtype=default_dtype)).cpu().numpy().ravel()
+
+        if not (np.all(np.isfinite(T_phys)) and np.all(np.isfinite(w_phys))):
+            return {
+                "l2_T_global": float("inf"),
+                "l2_w_global": float("inf"),
+                "l2_mean_global": float("inf"),
+                "per_day": {
+                    d: {"l2_T": float("inf"), "l2_w": float("inf"), "l2_mean": float("inf")}
+                    for d in t_days
+                },
+            }
+
+        x_flat = x_phys.ravel()
+        t_flat = np.full(x_phys.shape[0], float(day))
+
+        pred_x_all.append(x_flat)
+        pred_t_all.append(t_flat)
+        pred_T_all.append(T_phys)
+        pred_w_all.append(w_phys)
+
+        if day in val_data:
+            ref_x_T = np.array(coords_t)
+            ref_t_T = np.full(len(coords_t), float(day))
+            ref_val_T = np.array(val_data[day]["t_max"])
+
+            ref_x_w = np.array(coords_h)
+            ref_t_w = np.full(len(coords_h), float(day))
+            ref_val_w = np.array(val_data[day]["w_ref"])
+
+            l2_T_day = compute_l2_relative_error(
+                (x_flat, t_flat), T_phys, (ref_x_T, ref_t_T), ref_val_T
+            )
+            l2_w_day = compute_l2_relative_error(
+                (x_flat, t_flat), w_phys, (ref_x_w, ref_t_w), ref_val_w
+            )
+            l2_mean_day = (
+                0.5 * (l2_T_day + l2_w_day)
+                if np.isfinite(l2_T_day) and np.isfinite(l2_w_day)
+                else float("inf")
+            )
+            per_day[day] = {
+                "l2_T": finite_or_inf(l2_T_day),
+                "l2_w": finite_or_inf(l2_w_day),
+                "l2_mean": finite_or_inf(l2_mean_day),
+            }
+
+            ref_x_T_all.extend(coords_t)
+            ref_t_T_all.extend([float(day)] * len(coords_t))
+            ref_val_T_all.extend(val_data[day]["t_max"])
+
+            ref_x_w_all.extend(coords_h)
+            ref_t_w_all.extend([float(day)] * len(coords_h))
+            ref_val_w_all.extend(val_data[day]["w_ref"])
+
+    pred_coords_all = (np.concatenate(pred_x_all), np.concatenate(pred_t_all))
+    l2_T_global = compute_l2_relative_error(
+        pred_coords_all,
+        np.concatenate(pred_T_all),
+        (np.array(ref_x_T_all), np.array(ref_t_T_all)),
+        np.array(ref_val_T_all),
+    )
+    l2_w_global = compute_l2_relative_error(
+        pred_coords_all,
+        np.concatenate(pred_w_all),
+        (np.array(ref_x_w_all), np.array(ref_t_w_all)),
+        np.array(ref_val_w_all),
+    )
+    l2_mean_global = (
+        0.5 * (l2_T_global + l2_w_global)
+        if np.isfinite(l2_T_global) and np.isfinite(l2_w_global)
+        else float("inf")
+    )
+
+    return {
+        "l2_T_global": finite_or_inf(l2_T_global),
+        "l2_w_global": finite_or_inf(l2_w_global),
+        "l2_mean_global": finite_or_inf(l2_mean_global),
+        "per_day": per_day,
+    }
