@@ -61,7 +61,7 @@ def run_activation_benchmark(act, idx, total_acts, top_per_stage,
     net = dde.nn.FNN(layer_size, act, "Glorot uniform").to(DEVICE)
     model = dde.Model(data, net)
 
-    relobralo = ReLoBRaLoCallback(num_losses=4, alpha=0.999, beta=0.99, tau=0.1, T=0.1)
+    relobralo = ReLoBRaLoCallback(num_losses=4, alpha=0.999, temperature=0.1, rho=0.9999, display_every=1000)
     model.compile("adam", lr=lr, loss_weights=[1.0] * 4)
 
     entry = {

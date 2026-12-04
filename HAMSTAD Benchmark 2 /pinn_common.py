@@ -130,64 +130,60 @@ bc_r = dde.icbc.DirichletBC(geomtime, lambda x: w_right_n,
 # ==============================================================================
 class ReLoBRaLoCallback(dde.callbacks.Callback):
     """
-    Implémentation de ReLoBRaLo (Relative Loss Balancing with Random Lookback)
-    adaptée à DeepXDE pour équilibrer dynamiquement les poids des composantes de perte.
+    Implémentation fidèle à l'Équation (11) de Bischof & Kraus (2025) :
+    - lambda_bal(t, t') = m * softmax( L_i(t) / (T * L_i(t')) )
+    - lambda_hist(t)    = rho_bern * lambda(t-1) + (1 - rho_bern) * lambda_bal(t, 0)
+    - lambda(t)         = alpha * lambda_hist(t) + (1 - alpha) * lambda_bal(t, t-1)
     """
 
-    def __init__(self, num_losses=4, alpha=0.999, beta=0.99, tau=0.1, T=0.1):
+    def __init__(self, num_losses, alpha=0.95, temperature=0.1, rho=0.999, display_every=1000):
         super().__init__()
         self.num_losses = num_losses
         self.alpha = alpha
-        self.beta = beta
-        self.tau = tau
-        self.T = T
+        self.temperature = temperature
+        self.expected_saudade = rho
+        self.display_every = display_every
+        self.epochs = 0
+        self.L0 = None
+        self.L_prev = None
+        self.lambdas = np.ones(num_losses, dtype=np.float64)
 
-        self.lambdas = np.ones(self.num_losses, dtype=np.float32)
-        self.loss_0 = None
-        self.loss_prev = None
-        self.loss_historical = None
+    def _lambda_bal(self, L_curr, L_ref):
+        logits = L_curr / (self.temperature * (L_ref + 1e-12))
+        logits = logits - np.max(logits)
+        exp_logits = np.exp(logits)
+        return self.num_losses * (exp_logits / np.sum(exp_logits))
 
     def on_train_begin(self):
-        if self.loss_0 is None:
-            self.lambdas = np.ones(self.num_losses, dtype=np.float32)
-            self.model.loss_weights = self.lambdas.tolist()
-
-    def on_epoch_end(self):
-        current_losses = np.array(self.model.train_state.loss_train, dtype=np.float32)
-
-        if hasattr(self.model, "loss_weights") and self.model.loss_weights is not None:
-            weights = np.array(self.model.loss_weights, dtype=np.float32)
-            current_losses = current_losses / np.maximum(weights, 1e-12)
-
-        if np.any(np.isnan(current_losses)) or np.any(np.isinf(current_losses)):
-            return
-
-        if self.loss_0 is None:
-            self.loss_0 = current_losses.copy()
-            self.loss_prev = current_losses.copy()
-            self.loss_historical = current_losses.copy()
-            return
-
-        r_0 = current_losses / (self.loss_0 + 1e-12)
-        exp_0 = np.exp((r_0 - np.max(r_0)) / self.T)
-        lambda_0 = self.num_losses * (exp_0 / np.sum(exp_0))
-
-        r_hist = current_losses / (self.loss_historical + 1e-12)
-        exp_hist = np.exp((r_hist - np.max(r_hist)) / self.T)
-        lambda_hist = self.num_losses * (exp_hist / np.sum(exp_hist))
-
-        self.lambdas = (
-            self.alpha * (self.beta * self.lambdas + (1.0 - self.beta) * lambda_hist)
-            + (1.0 - self.alpha) * lambda_0
-        )
-
         self.model.loss_weights = self.lambdas.tolist()
 
-        if np.random.rand() < self.tau:
-            self.loss_historical = current_losses.copy()
+    def on_epoch_end(self):
+        self.epochs += 1
+        weighted_losses = np.array(self.model.train_state.loss_train, dtype=np.float64)
+        current_weights = np.array(self.model.loss_weights, dtype=np.float64)
+        raw_losses = weighted_losses / np.maximum(current_weights, 1e-12) + 1e-8
 
-        self.loss_prev = current_losses.copy()
+        if np.any(np.isnan(raw_losses)) or np.any(np.isinf(raw_losses)):
+            return
 
+        if self.L0 is None:
+            self.L0 = raw_losses.copy()
+            self.L_prev = raw_losses.copy()
+            return
+
+        lambda_bal_prev = self._lambda_bal(raw_losses, self.L_prev)
+        lambda_bal_0 = self._lambda_bal(raw_losses, self.L0)
+
+        rho_bern = 1.0 if np.random.rand() < self.expected_saudade else 0.0
+
+        lambda_hist = rho_bern * self.lambdas + (1.0 - rho_bern) * lambda_bal_0
+        self.lambdas = self.alpha * lambda_hist + (1.0 - self.alpha) * lambda_bal_prev
+
+        self.L_prev = raw_losses.copy()
+        self.model.loss_weights = self.lambdas.tolist()
+
+        if self.display_every > 0 and self.epochs % self.display_every == 0:
+            print(f"   [ReLoBRaLo] Poids : {np.round(self.lambdas, 2)}")
 
 def raw_loss(model) -> float:
     lt = np.asarray(model.train_state.loss_train, dtype=float)
