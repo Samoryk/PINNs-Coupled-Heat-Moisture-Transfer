@@ -94,7 +94,7 @@ def run_coupled_combination(act_h, act_m, idx, total_combos, top_per_stage,
         J_liq = y[:, 1:2]
         J_vap = y[:, 2:3]
 
-        phi_safe = diff_clamp(phi, 0.01, 0.995)
+        phi_safe = diff_clamp(phi, 0.001, 0.995)
         overshoot_penalty = 50.0 * (F.relu(phi - 0.995) + F.relu(0.001 - phi))
 
         w_phys = get_w_torch(phi_safe)
@@ -152,6 +152,7 @@ def run_coupled_combination(act_h, act_m, idx, total_combos, top_per_stage,
     relobralo_heat = ReLoBRaLoCallback(num_losses=6, rho=0.99, display_every=1000)
     relobralo_mass = ReLoBRaLoCallback(num_losses=5, alpha=0.999, temperature=0.1, rho=0.9999, display_every=1000)
 
+    t_eval_days = [7, 30, 365]
     entry = {
         "act_heat": act_h, "act_mass": act_m,
         "l2_T": float("inf"), "l2_w": float("inf"), "l2_mean": float("inf"),
@@ -159,6 +160,10 @@ def run_coupled_combination(act_h, act_m, idx, total_combos, top_per_stage,
         "time_s": 0.0, "status": "Running", "completed": False,
         "saved_results_excel": "", "saved_losses_excel": "",
     }
+    for d in t_eval_days:
+        entry[f"l2_T_{d}d"] = float("inf")
+        entry[f"l2_w_{d}d"] = float("inf")
+        entry[f"l2_mean_{d}d"] = float("inf")
 
     adam_diverged = False
     status_str = "Adam + L-BFGS OK"
@@ -191,17 +196,20 @@ def run_coupled_combination(act_h, act_m, idx, total_combos, top_per_stage,
     l2_T_adam, l2_w_adam, l2_mean_adam = float("inf"), float("inf"), float("inf")
 
     if not adam_diverged:
-        l2_T_adam, l2_w_adam = evaluate_l2_models(model_heat, model_mass)
-        if np.isnan(l2_T_adam) or np.isnan(l2_w_adam) or not np.isfinite(l2_T_adam) or not np.isfinite(l2_w_adam):
-            l2_mean_adam = float("inf")
-        else:
-            l2_mean_adam = 0.5 * (l2_T_adam + l2_w_adam)
+        day_eval_adam = evaluate_l2_by_day(model_heat, model_mass, t_days=t_eval_days)
+        l2_T_adam = day_eval_adam["l2_T_global"]
+        l2_w_adam = day_eval_adam["l2_w_global"]
+        l2_mean_adam = day_eval_adam["l2_mean_global"]
 
         entry["l2_T"] = finite_or_inf(l2_T_adam)
         entry["l2_w"] = finite_or_inf(l2_w_adam)
         entry["l2_mean"] = finite_or_inf(l2_mean_adam)
         entry["l2_mean_adam"] = finite_or_inf(l2_mean_adam)
         entry["total_loss"] = finite_or_inf(raw_loss_h + raw_loss_m)
+        for d, d_metrics in day_eval_adam["per_day"].items():
+            entry[f"l2_T_{d}d"] = finite_or_inf(d_metrics["l2_T"])
+            entry[f"l2_w_{d}d"] = finite_or_inf(d_metrics["l2_w"])
+            entry[f"l2_mean_{d}d"] = finite_or_inf(d_metrics["l2_mean"])
 
         print(f"  [Post-Adam] L2 Heat (%): {l2_T_adam:.4e} | L2 Mass (%): {l2_w_adam:.4e} | L2 Moyenne (%): {l2_mean_adam:.4e}")
 
@@ -250,11 +258,10 @@ def run_coupled_combination(act_h, act_m, idx, total_combos, top_per_stage,
     # --- ÉTAPE C : ÉVALUATION FINALE L2, EXPORT EXCEL ET TRACÉ DES 3 PDF ---
     if not adam_diverged:
         if run_lbfgs:
-            l2_T, l2_w = evaluate_l2_models(model_heat, model_mass)
-            if np.isnan(l2_T) or np.isnan(l2_w) or not np.isfinite(l2_T) or not np.isfinite(l2_w):
-                l2_mean = float("inf")
-            else:
-                l2_mean = 0.5 * (l2_T + l2_w)
+            day_eval_final = evaluate_l2_by_day(model_heat, model_mass, t_days=t_eval_days)
+            l2_T = day_eval_final["l2_T_global"]
+            l2_w = day_eval_final["l2_w_global"]
+            l2_mean = day_eval_final["l2_mean_global"]
             entry.update(
                 l2_T=finite_or_inf(l2_T),
                 l2_w=finite_or_inf(l2_w),
@@ -263,6 +270,10 @@ def run_coupled_combination(act_h, act_m, idx, total_combos, top_per_stage,
                 status=status_str,
                 completed=True,
             )
+            for d, d_metrics in day_eval_final["per_day"].items():
+                entry[f"l2_T_{d}d"] = finite_or_inf(d_metrics["l2_T"])
+                entry[f"l2_w_{d}d"] = finite_or_inf(d_metrics["l2_w"])
+                entry[f"l2_mean_{d}d"] = finite_or_inf(d_metrics["l2_mean"])
         else:
             l2_T, l2_w, l2_mean = l2_T_adam, l2_w_adam, l2_mean_adam
 

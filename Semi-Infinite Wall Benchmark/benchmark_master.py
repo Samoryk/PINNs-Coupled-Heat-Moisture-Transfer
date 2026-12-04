@@ -29,6 +29,8 @@ import sys
 import time
 from pathlib import Path
 
+import pandas as pd
+
 BASE_DIR = Path(__file__).resolve().parent
 
 parser = argparse.ArgumentParser()
@@ -58,6 +60,8 @@ if args.plot and not args.plot_saved:
 activations_heat = ["tanh", "swish", "gelu", "sin", "LAAF-10 tanh", "LAAF-10 swish"]
 activations_mass = ["tanh", "swish", "gelu", "sin", "LAAF-10 tanh", "LAAF-10 swish"]
 
+T_EVAL_DAYS = [7, 30, 365]
+
 random.seed(42)
 combinations = list(itertools.product(activations_heat, activations_mass))
 test_de_base = ("tanh", "tanh")
@@ -71,6 +75,7 @@ STATE_FILE = str(BASE_DIR / "top6_state.json")
 OUT_FILE = str(BASE_DIR / "last_run_result.json")
 ALL_RESULTS_FILE = str(BASE_DIR / "benchmark_results_all.json")
 SUMMARY_CSV = str(BASE_DIR / "benchmark_summary.csv")
+GLOBAL_EXCEL = str(BASE_DIR / "benchmark_resultats_globaux.xlsx")
 DATA_DIR = BASE_DIR / "results_data"
 PLOTS_DIR = BASE_DIR / "plots"
 
@@ -87,13 +92,52 @@ def is_finite(v):
 
 
 def write_summary_csv(rows):
-    cols = ["act_heat", "act_mass", "l2_T", "l2_w", "l2_mean", "l2_mean_adam",
-            "total_loss", "time_s", "completed", "status", "saved_results_excel", "saved_losses_excel"]
+    cols = [
+        "act_heat", "act_mass",
+        "l2_T_7d", "l2_w_7d", "l2_mean_7d",
+        "l2_T_30d", "l2_w_30d", "l2_mean_30d",
+        "l2_T_365d", "l2_w_365d", "l2_mean_365d",
+        "l2_T", "l2_w", "l2_mean", "l2_mean_adam",
+        "total_loss", "time_s", "completed", "status",
+        "saved_results_excel", "saved_losses_excel",
+    ]
     with open(SUMMARY_CSV, "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
         w.writeheader()
         for r in rows:
             w.writerow(r)
+
+
+def write_global_results_excel(rows, out_path=GLOBAL_EXCEL, t_days=T_EVAL_DAYS):
+    """
+    Exporte le fichier Excel global avec une feuille `Resultats_Globaux` contenant :
+    - Combinaison, Activation Heat, Activation Mass
+    - Pour chaque temps (7d, 30d, 365d) : L2_T_<day>d [%], L2_w_<day>d [%], L2_Moy_<day>d [%]
+    - À la fin : L2_T_Global [%], L2_w_Global [%], L2_Relative_Globale [%]
+    """
+    records = []
+    for r in rows:
+        act_h = r.get("act_heat", "")
+        act_m = r.get("act_mass", "")
+        row_dict = {
+            "Combinaison": f"Heat={act_h} | Mass={act_m}",
+            "Activation Heat": act_h,
+            "Activation Mass": act_m,
+        }
+        for day in t_days:
+            row_dict[f"L2_T_{day}d [%]"] = r.get(f"l2_T_{day}d", float("inf"))
+            row_dict[f"L2_w_{day}d [%]"] = r.get(f"l2_w_{day}d", float("inf"))
+            row_dict[f"L2_Moy_{day}d [%]"] = r.get(f"l2_mean_{day}d", float("inf"))
+
+        row_dict["L2_T_Global [%]"] = r.get("l2_T", float("inf"))
+        row_dict["L2_w_Global [%]"] = r.get("l2_w", float("inf"))
+        row_dict["L2_Relative_Globale [%]"] = r.get("l2_mean", float("inf"))
+        records.append(row_dict)
+
+    df_global = pd.DataFrame(records)
+    os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+    with pd.ExcelWriter(str(out_path), engine="openpyxl") as writer:
+        df_global.to_excel(writer, sheet_name="Resultats_Globaux", index=False)
 
 
 # ------------------------------------------------------------------ Mode --plot_saved uniquement
@@ -110,7 +154,7 @@ if args.plot_saved:
 
 # ------------------------------------------------------------------ Reprise
 if args.fresh:
-    for p in (STATE_FILE, ALL_RESULTS_FILE, OUT_FILE, SUMMARY_CSV):
+    for p in (STATE_FILE, ALL_RESULTS_FILE, OUT_FILE, SUMMARY_CSV, GLOBAL_EXCEL):
         if os.path.exists(p):
             os.remove(p)
     if DATA_DIR.exists():
@@ -169,6 +213,9 @@ for idx, (act_h, act_m) in enumerate(combinations, 1):
         print(f"[!] Crash sous-processus (code {proc.returncode}) pour ({act_h}, {act_m})")
         entry = {
             "act_heat": act_h, "act_mass": act_m,
+            "l2_T_7d": float("inf"), "l2_w_7d": float("inf"), "l2_mean_7d": float("inf"),
+            "l2_T_30d": float("inf"), "l2_w_30d": float("inf"), "l2_mean_30d": float("inf"),
+            "l2_T_365d": float("inf"), "l2_w_365d": float("inf"), "l2_mean_365d": float("inf"),
             "l2_T": float("inf"), "l2_w": float("inf"), "l2_mean": float("inf"),
             "l2_mean_adam": float("inf"), "total_loss": float("inf"),
             "time_s": 0.0, "status": f"Crash Process ({proc.returncode})",
@@ -179,6 +226,7 @@ for idx, (act_h, act_m) in enumerate(combinations, 1):
     results.append(entry)
     atomic_json_dump(results, ALL_RESULTS_FILE)
     write_summary_csv(results)
+    write_global_results_excel(results, out_path=GLOBAL_EXCEL, t_days=T_EVAL_DAYS)
 
 
 # ------------------------------------------------------------------ Récapitulatif
@@ -197,4 +245,4 @@ print("Top 5 :")
 for rank, r in enumerate(completed[:5], 1):
     print(f" {rank}. Heat={r['act_heat']:<14} Mass={r['act_mass']:<14} | "
           f"L2={r['l2_mean']:.4e}% (T={r['l2_T']:.3e}%, w={r['l2_w']:.3e}%) | {r['status']}")
-print(f"\nDétails : {ALL_RESULTS_FILE}  |  {SUMMARY_CSV}")
+print(f"\nDétails : {ALL_RESULTS_FILE}  |  {SUMMARY_CSV}  |  {GLOBAL_EXCEL}")
