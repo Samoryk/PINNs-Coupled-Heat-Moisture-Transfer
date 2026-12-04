@@ -95,7 +95,7 @@ def run_coupled_combination(act_h, act_m, idx, total_combos, top_per_stage,
         J_vap = y[:, 2:3]
 
         phi_safe = diff_clamp(phi, 0.01, 0.995)
-        overshoot_penalty = 50.0 * (F.relu(phi - 0.995) + F.relu(0.20 - phi))
+        overshoot_penalty = 50.0 * (F.relu(phi - 0.995) + F.relu(0.001 - phi))
 
         w_phys = get_w_torch(phi_safe)
         w_star = w_phys / w_ref
