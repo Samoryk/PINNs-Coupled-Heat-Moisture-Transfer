@@ -217,7 +217,7 @@ def run_curriculum_combination(act_h, act_m, idx, total_combos, top_6_per_phase,
         T_star = nh(x)[:, 0:1]
 
         phi_safe = diff_clamp(phi, 0.01, 0.995)
-        overshoot_penalty = 50.0 * (F.relu(phi - 0.995) + F.relu(0.20 - phi))
+        overshoot_penalty = 50.0 * (F.relu(phi - 0.995) + F.relu(0.001 - phi))
 
         T_phys = T_star * delta_T + T_min
         psat_n = p_sat(T_phys) / psat_ref
