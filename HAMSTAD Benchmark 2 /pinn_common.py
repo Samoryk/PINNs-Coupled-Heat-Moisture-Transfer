@@ -271,6 +271,7 @@ def compute_predictions_and_l2(model, fem_interp=None) -> dict:
     - w_FEM [kg/m3]
     - w_PINN [kg/m3]
     - Erreur_L2_Spatiale (fraction relative : |w_Analytique - w_PINN| / (|w_Analytique| + 1e-12))
+    - l2_cuts_pct : dictionnaire {t_h: L2 relative (%) sur la coupe}
     """
     nx_eval, nt_eval = 1001, 200
     x_norm_grid = np.linspace(0, 1, nx_eval)
@@ -288,6 +289,7 @@ def compute_predictions_and_l2(model, fem_interp=None) -> dict:
             "l2_error_fem_pct": float("inf"),
             "x_phys_grid": x_phys_grid,
             "cuts": {},
+            "l2_cuts_pct": {t_h: float("inf") for t_h in temps_coupe},
         }
 
     w_pred_phys = w_to_phys(w_pred_norm).reshape(nt_eval, nx_eval)
@@ -311,6 +313,7 @@ def compute_predictions_and_l2(model, fem_interp=None) -> dict:
         )
 
     cuts = {}
+    l2_cuts_pct = {}
     for t_h in temps_coupe:
         t_c_s = t_h * 3600.0
         t_c_norm = t_h / t_max_h
@@ -325,6 +328,9 @@ def compute_predictions_and_l2(model, fem_interp=None) -> dict:
             w_fem_cut = np.full_like(x_phys_grid, np.nan)
 
         err_l2_spatiale = np.abs(w_ex - w_pinn) / (np.abs(w_ex) + 1e-12)
+        denom = np.linalg.norm(w_ex)
+        l2_cut_val = float(100.0 * np.linalg.norm(w_pinn - w_ex) / denom) if denom > 0 else float("inf")
+        l2_cuts_pct[t_h] = finite_or_inf(l2_cut_val)
 
         cuts[t_h] = {
             "x_phys [m]": x_phys_grid,
@@ -339,20 +345,24 @@ def compute_predictions_and_l2(model, fem_interp=None) -> dict:
         "l2_error_fem_pct": l2_fem,
         "x_phys_grid": x_phys_grid,
         "cuts": cuts,
+        "l2_cuts_pct": l2_cuts_pct,
     }
 
 
 def save_results_to_excel(pred_dict: dict, excel_path: str) -> None:
     """
     Sauvegarde les coupes spatiales dans un fichier Excel multi-feuilles
-    (`Coupe_t_100h`, `Coupe_t_300h`, `Coupe_t_700h`, `Coupe_t_1000h`).
+    (`Resume`, `Coupe_t_100h`, `Coupe_t_300h`, `Coupe_t_700h`, `Coupe_t_1000h`).
     """
     os.makedirs(os.path.dirname(os.path.abspath(excel_path)), exist_ok=True)
     with pd.ExcelWriter(excel_path, engine="openpyxl") as writer:
-        summary_df = pd.DataFrame([{
-            "L2_Relative_Error_Globale_Pct": pred_dict["l2_error_pct"],
-            "L2_Relative_Error_FEM_Pct": pred_dict["l2_error_fem_pct"],
-        }])
+        summary_row = {}
+        for t_h in temps_coupe:
+            summary_row[f"L2_{t_h}h [%]"] = pred_dict.get("l2_cuts_pct", {}).get(t_h, float("nan"))
+        summary_row["L2_Relative_Error_Globale_Pct"] = pred_dict["l2_error_pct"]
+        summary_row["L2_Relative_Error_FEM_Pct"] = pred_dict["l2_error_fem_pct"]
+
+        summary_df = pd.DataFrame([summary_row])
         summary_df.to_excel(writer, sheet_name="Resume", index=False)
 
         for t_h, cols_dict in pred_dict["cuts"].items():

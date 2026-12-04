@@ -76,6 +76,8 @@ def run_activation_benchmark(act, idx, total_acts, top_per_stage,
         "saved_results_excel": "",
         "saved_losses_excel": "",
     }
+    for t_h in temps_coupe:
+        entry[f"l2_{t_h}h_pct"] = float("inf")
 
     adam_diverged = False
     filtered = False
@@ -102,6 +104,8 @@ def run_activation_benchmark(act, idx, total_acts, top_per_stage,
         entry["l2_error_pct"] = eval_adam["l2_error_pct"]
         entry["l2_error_fem_pct"] = eval_adam["l2_error_fem_pct"]
         entry["total_loss"] = finite_or_inf(loss_adam)
+        for t_h, val_pct in eval_adam.get("l2_cuts_pct", {}).items():
+            entry[f"l2_{t_h}h_pct"] = finite_or_inf(val_pct)
 
         keep_going, median = check_median_filter(
             top_per_stage, "Adam", eval_adam["l2_error_pct"], act, use_filter=use_filter
@@ -153,6 +157,8 @@ def run_activation_benchmark(act, idx, total_acts, top_per_stage,
             status=status_lbfgs,
             completed=True,
         )
+        for t_h, val_pct in eval_final.get("l2_cuts_pct", {}).items():
+            entry[f"l2_{t_h}h_pct"] = finite_or_inf(val_pct)
 
         if save_data:
             res_xlsx = data_dir / f"Resultats_PINN_{act_slug}_N1001.xlsx"
